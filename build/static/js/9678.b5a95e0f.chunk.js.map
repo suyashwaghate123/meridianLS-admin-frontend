@@ -1,0 +1,1 @@
+{"version":3,"file":"static/js/9678.b5a95e0f.chunk.js","mappings":"oJAEA,UAAeA,EAAM,C","sources":["components/animate/features.js"],"sourcesContent":["import { domMax } from 'framer-motion';\r\n\r\nexport default domMax;\r\n"],"names":["domMax"],"sourceRoot":""}
