@@ -1,5 +1,5 @@
 // @mui
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 // components
 import { useSettingsContext } from 'src/components/settings';
 import { Button, Modal, Grid, MenuItem, Box, Container, Typography, TextField, FormControl, InputLabel, Select, IconButton, Menu } from '@mui/material';
@@ -8,6 +8,7 @@ import { formatDate } from 'src/utils/common';
 import axios, { endpoints } from 'src/utils/axios';
 import { enqueueSnackbar } from 'notistack';
 import DataTable from 'react-data-table-component';
+import { useServerTable } from 'src/hooks/use-server-table';
 import { LocalizationProvider } from '@mui/x-date-pickers/LocalizationProvider';
 import { AdapterDayjs } from '@mui/x-date-pickers/AdapterDayjs';
 import { DateTimePicker } from '@mui/x-date-pickers';
@@ -40,35 +41,13 @@ dayjs.extend(utc);
 export default function ShipmentTrackingStatusUpdate() {
     const settings = useSettingsContext();
 
-    const [isLoading, setIsLoading] = useState(false);
-    const [data, setData] = useState([]);
+    // Paginated and sorted on the server; only the visible page is loaded
+    const { refresh: fetchData, tableProps } = useServerTable(endpoints.domesticGroup.shipment.list, { type: 'DOMESTIC' }, { errorMessage: 'Failed to fetch shipments!' });
     const [updateCurrentStatus, setUpdateCurrentStatus] = useState(false);
     const [podButton, setIsPODButton] = useState(false);
     const [PODFile, setPODFile] = useState();
     const [actionAnchorEl, setActionAnchorEl] = useState(null);
     const [actionRow, setActionRow] = useState(null);
-    const fetchData = async () => {
-        try {
-            console.log('Fetching data')
-            const response = await axios.post(endpoints.domesticGroup.shipment.list, { type: 'DOMESTIC' });
-            if (response) {
-                setIsLoading(false);
-                const mpdifiedData = response.data.data.map((d, index) => ({ ...d, index: index + 1 }))
-                setData(mpdifiedData);
-            }
-        } catch (err) {
-            console.log({ err });
-            enqueueSnackbar('Failed to fetch jobcards!', { variant: 'error' });
-            setIsLoading(false);
-        }
-    };
-
-    useEffect(() => {
-        setIsLoading(true);
-        fetchData();
-
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
 
 
     const columns = [
@@ -76,30 +55,35 @@ export default function ShipmentTrackingStatusUpdate() {
             name: '#',
             selector: (row, index) => row?.index,
             sortable: true,
+            sortField: 'index',
             width: '70px',
         },
         {
             name: 'TRACKING NO.',
             selector: (row) => row.trackingNo,
             sortable: true,
+            sortField: 'trackingNo',
             width: '150px'
         },
         {
             name: 'JOBCARD NO.',
             selector: (row) => row.jobcardNo,
             sortable: true,
+            sortField: 'jobcardNo',
             width: '150px'
           },
         {
             name: 'CLIENT NAME',
             selector: (row) => row?.clientName.toUpperCase(),
             sortable: true,
+            sortField: 'clientName',
             width: '150px'
         },
         {
             name: 'STATUS',
             selector: (row) => statusMap[row?.statuses[row.statuses.length - 1]?.value] || 'N/A',
             sortable: true,
+            sortField: 'status',
             allowOverflow: true,
             wrap: true,
             width: '200px'
@@ -108,17 +92,20 @@ export default function ShipmentTrackingStatusUpdate() {
             name: 'JOBCARD STATUS',
             selector: (row) => row.jobcardStatus,
             sortable: true,
+            sortField: 'jobcardStatus',
             width: '100px'
           },
         {
             name: 'POD STATUS',
             selector: (row) => row.pod === undefined ? 'NO' : 'YES',
             sortable: true,
+            sortField: 'pod',
         },
         {
             name: 'LAST UPDATED',
             selector: (row) => dayjs(row.updatedAt).format('DD/MM/YYYY'),
             sortable: true,
+            sortField: 'updatedAt',
             width: '100px'
         },
         {
@@ -375,9 +362,7 @@ export default function ShipmentTrackingStatusUpdate() {
             <div style={{ marginTop: "20px" }}>
                 <DataTable
                     columns={columns}
-                    data={data}
-                    pagination
-                    progressPending={isLoading}
+                    {...tableProps}
                 />
             </div>
 

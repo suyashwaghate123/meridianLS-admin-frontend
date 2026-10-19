@@ -1,5 +1,5 @@
 // @mui
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 // components
 import { useSettingsContext } from 'src/components/settings';
 import { Button, Modal, Divider, Grid, MenuItem, Box, Container, Typography, Menu, List, ListItem, ListItemText, FormControl, InputLabel, Select, TextField, Dialog, DialogTitle, DialogContent, DialogActions, Checkbox, FormGroup, FormControlLabel } from '@mui/material';
@@ -17,6 +17,7 @@ import { LocalizationProvider } from '@mui/x-date-pickers/LocalizationProvider';
 import { AdapterDayjs } from '@mui/x-date-pickers/AdapterDayjs';
 import { DatePicker } from '@mui/x-date-pickers';
 import { useAuthContext } from 'src/auth/hooks';
+import { useServerTable } from 'src/hooks/use-server-table';
 import * as XLSX from 'xlsx';
 import 'jspdf-autotable';
 import { saveAs } from 'file-saver';
@@ -170,10 +171,24 @@ export default function JobcardView() {
   const settings = useSettingsContext();
   const navigate = useNavigate();
   const { user } = useAuthContext();
-  const [isLoading, setIsLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [data, setData] = useState([]);
-  const [tempList, setTempList] = useState([]);
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(searchQuery.trim()), 400);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
+  // Paginated, filtered and sorted on the server; only the visible page is loaded
+  const { refresh: fetchData, fetchAll, tableProps } = useServerTable(
+    endpoints.jobcard.list,
+    {
+      search: debouncedSearch,
+      startDate: startDate ? dayjs(startDate).startOf('day').toISOString() : undefined,
+      endDate: endDate ? dayjs(endDate).endOf('day').toISOString() : undefined,
+    },
+    { errorMessage: 'Failed to fetch jobcards!' }
+  );
   const [isQuotationScroll, setIsQuotationScroll] = useState(false);
   const [invoiceModal, setInvoiceModal] = useState(false);
   const [invoiceDetails, setInvoiceDetails] = useState({
@@ -228,20 +243,6 @@ export default function JobcardView() {
   const [jobcardData, setJobcardData] = useState({});
 
 
-  useEffect(() => {
-    if (startDate && endDate) {
-      const filteredJC = tempList.filter((jobcard) => {
-        const jobcardDate = dayjs(jobcard.createdAt);
-        return jobcardDate.isBetween(startDate, endDate, null, '[]');
-      });
-      setData(filteredJC);
-    } else {
-      setData(tempList);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [startDate, endDate])
-
-
   const addTerm = () => {
     if (newTerm.trim() !== '') {
       // Check if the term already exists in the list
@@ -287,34 +288,38 @@ export default function JobcardView() {
         setNewTerm('');
         setTermsModal(false);
         setTempData({});
-        setIsLoading(false);
         fetchData();
       }).catch((err) => {
         enqueueSnackbar(err.error || 'Something Went Wrong!', { variant: 'error' });
       })
   };
 
-  const fetchData = async () => {
+  // List rows only carry the columns shown in the table; row actions need the full jobcard
+  const [isTempDataFull, setIsTempDataFull] = useState(false);
+  const actionRowId = useRef(null);
 
+  const openRowActions = async (event, row) => {
+    setAnchorEl(event.currentTarget);
+    setTempData(row);
+    setIsTempDataFull(false);
+    actionRowId.current = row._id;
     try {
-      const response = await axios.post(endpoints.jobcard.list, { status: ['CONFIRMED'] });
-      if (response) {
-        console.log({ response });
-        setIsLoading(false);
-
-        const filteredJC = response.data.data.filter((jobcard) => {
-          const jobcardDate = dayjs(jobcard.createdAt);
-          return jobcardDate.isBetween(startDate, endDate, null, '[]');
-        });
-
-        const mpdifiedData = filteredJC.map((d, index) => ({ ...d, index: index + 1 }))
-        setData(mpdifiedData);
-        setTempList(response.data.data.map((d, index) => ({ ...d, index: index + 1 })));
-      }
+      const response = await axios.post(endpoints.jobcard.details, { id: row._id });
+      // Only apply if the menu is still open for this same row
+      if (actionRowId.current !== row._id) return;
+      setTempData({ ...response.data.data, index: row.index });
+      setIsTempDataFull(true);
     } catch (err) {
-      enqueueSnackbar('Failed to fetch jobcards!', { variant: 'error' });
-      setIsLoading(false);
+      if (actionRowId.current === row._id) {
+        enqueueSnackbar('Failed to load jobcard details!', { variant: 'error' });
+      }
     }
+  };
+
+  const closeRowActions = () => {
+    actionRowId.current = null;
+    setAnchorEl(null);
+    setTempData({});
   };
 
   const fetchTerms = async () => {
@@ -332,8 +337,6 @@ export default function JobcardView() {
   };
 
   useEffect(() => {
-    setIsLoading(true);
-    fetchData();
     fetchTerms();
 
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -506,10 +509,6 @@ export default function JobcardView() {
   }
 
 
-  const filteredData = data.filter((row) =>
-    row.leadId?.name?.toLowerCase().includes(searchQuery?.toLowerCase())
-  );
-
   const columnOptionMap = useMemo(
     () => new Map(JOB_CARD_COLUMN_OPTIONS.map((col) => [col.id, col])),
     []
@@ -546,6 +545,8 @@ export default function JobcardView() {
           ? col.tableSelector
           : (row) => col.getValue(row, (row.index ?? 1) - 1) ?? 'N/A',
         sortable: Boolean(col.sortable),
+        // Sorting happens on the server, keyed by column id
+        sortField: col.id,
       };
       if (col.width) columnConfig.width = col.width;
       if (col.wrap) columnConfig.wrap = col.wrap;
@@ -563,10 +564,7 @@ export default function JobcardView() {
             <Button
               color="info"
               variant="outlined"
-              onClick={(event) => {
-                setAnchorEl(event.currentTarget);
-                setTempData(row);
-              }}
+              onClick={(event) => openRowActions(event, row)}
             >
               ACTION
             </Button>
@@ -574,22 +572,19 @@ export default function JobcardView() {
               id="basic-menu"
               anchorEl={anchorEl}
               open={openMenu}
-              onClose={() => {
-                setAnchorEl(null);
-                setTempData({});
-              }}
+              onClose={closeRowActions}
               MenuListProps={{
                 'aria-labelledby': 'basic-button',
               }}
             >
               {tempData && !tempData.invoiceCreated && (
                 <>
-                  <MenuItem onClick={() => handleInvoiceSubmit()}>MAKE INVOICE</MenuItem>
-                  <MenuItem onClick={() => handleEditDetails()}>UPDATE</MenuItem>
+                  <MenuItem disabled={!isTempDataFull} onClick={() => handleInvoiceSubmit()}>MAKE INVOICE</MenuItem>
+                  <MenuItem disabled={!isTempDataFull} onClick={() => handleEditDetails()}>UPDATE</MenuItem>
                 </>
               )}
-              <MenuItem onClick={() => handleViewQuotation()}>VIEW QUOTATION</MenuItem>
-              <MenuItem onClick={() => handleJobcardView()}>VIEW JOBCARD</MenuItem>
+              <MenuItem disabled={!isTempDataFull} onClick={() => handleViewQuotation()}>VIEW QUOTATION</MenuItem>
+              <MenuItem disabled={!isTempDataFull} onClick={() => handleJobcardView()}>VIEW JOBCARD</MenuItem>
               {user?.roleId?.name === 'ADMIN' && (
                 <MenuItem
                   onClick={() => {
@@ -606,10 +601,17 @@ export default function JobcardView() {
       },
     ];
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visibleColumnOptions, anchorEl, openMenu, tempData, user]);
+  }, [visibleColumnOptions, anchorEl, openMenu, tempData, isTempDataFull, user]);
 
-  const handleDownloadExcel = useCallback(() => {
-    const list = filteredData;
+  const handleDownloadExcel = useCallback(async () => {
+    let list;
+    try {
+      // All rows matching the current search/date filters, not just the visible page
+      list = await fetchAll();
+    } catch (err) {
+      enqueueSnackbar('Failed to fetch jobcards!', { variant: 'error' });
+      return;
+    }
     if (list.length === 0) {
       enqueueSnackbar('No data available!', { variant: 'error' });
       return;
@@ -631,7 +633,7 @@ export default function JobcardView() {
       type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;charset=UTF-8',
     });
     saveAs(dataBlob, 'job_cards.xlsx');
-  }, [filteredData, visibleColumnOptions]);
+  }, [fetchAll, visibleColumnOptions]);
 
 
   const handleExportToPDF = async (type) => {
@@ -803,9 +805,7 @@ export default function JobcardView() {
       <div style={{ marginTop: "20px" }}>
         <DataTable
           columns={columns}
-          data={filteredData}
-          pagination
-          progressPending={isLoading}
+          {...tableProps}
         />
       </div>
 

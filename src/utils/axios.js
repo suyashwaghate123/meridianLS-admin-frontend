@@ -72,6 +72,7 @@ export const endpoints = {
   },
   jobcard: {
     list: '/jobcard/list',
+    details: '/jobcard/details',
     add: '/jobcard/add',
     update: '/jobcard/update',
     delete: '/jobcard/delete'

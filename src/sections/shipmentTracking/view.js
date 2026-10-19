@@ -1,5 +1,5 @@
 // @mui
-import { useState, useEffect, useRef } from 'react';
+import { useState, useRef } from 'react';
 // components
 import { useSettingsContext } from 'src/components/settings';
 import { Button, Modal, Grid, MenuItem, Box, Container, Typography, TextField, FormControl, InputLabel, Select, IconButton, Menu } from '@mui/material';
@@ -8,6 +8,7 @@ import { formatDate } from 'src/utils/common';
 import axios, { endpoints } from 'src/utils/axios';
 import { enqueueSnackbar } from 'notistack';
 import DataTable from 'react-data-table-component';
+import { useServerTable } from 'src/hooks/use-server-table';
 import { LocalizationProvider } from '@mui/x-date-pickers/LocalizationProvider';
 import { AdapterDayjs } from '@mui/x-date-pickers/AdapterDayjs';
 import { DateTimePicker } from '@mui/x-date-pickers';
@@ -44,8 +45,8 @@ dayjs.extend(utc);
 export default function ShipmentTrackingStatusUpdate() {
   const settings = useSettingsContext();
 
-  const [isLoading, setIsLoading] = useState(false);
-  const [data, setData] = useState([]);
+  // Paginated and sorted on the server; only the visible page is loaded
+  const { refresh: fetchData, tableProps } = useServerTable(endpoints.shipment.list, {}, { errorMessage: 'Failed to fetch shipments!' });
   const [updateCurrentStatus, setUpdateCurrentStatus] = useState(false);
   const [podButton, setIsPODButton] = useState(false);
   const [PODFile, setPODFile] = useState();
@@ -57,29 +58,6 @@ export default function ShipmentTrackingStatusUpdate() {
     exceptionalMsg: Yup.string().trim().nullable().test('notAllDigits', 'Exceptional msg cannot be all digits', (value) => !/^\d+$/.test(value)).test('noSpecialCharacters', 'Exceptional msg cannot contain special characters', (value) => /^[a-zA-Z0-9\s]+$/.test(value))
   });
   const formatDateUTC = (dateValue) => dayjs(dateValue).format('DD/MM/YYYY');
-  const fetchData = async () => {
-    try {
-      console.log('Fetching data');
-      const response = await axios.post(endpoints.shipment.list);
-      if (response) {
-        console.log({ response });
-        setIsLoading(false);
-        const mpdifiedData = response.data.data.map((d, index) => ({ ...d, index: index + 1 }));
-        setData(mpdifiedData);
-      }
-    } catch (err) {
-      console.log({ err });
-      enqueueSnackbar('Failed to fetch shipments!', { variant: 'error' });
-      setIsLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    setIsLoading(true);
-    fetchData();
-
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
 
   const columns = [
@@ -87,24 +65,28 @@ export default function ShipmentTrackingStatusUpdate() {
       name: '#',
       selector: (row, index) => row.index,
       sortable: true,
+      sortField: 'index',
       width: '70px',
     },
     {
       name: 'TRACKING NO.',
       selector: (row) => row.trackingNo,
       sortable: true,
+      sortField: 'trackingNo',
       width: '150px'
     },
     {
       name: 'JOBCARD NO.',
       selector: (row) => row.jobcardNo,
       sortable: true,
+      sortField: 'jobcardNo',
       width: '150px'
     },
     {
       name: 'CLIENT NAME',
       selector: (row) => row?.clientName.toUpperCase(),
       sortable: true,
+      sortField: 'clientName',
       width: '250px',
       allowOverflow: true,
       wrap: true
@@ -113,6 +95,7 @@ export default function ShipmentTrackingStatusUpdate() {
       name: 'STATUS',
       selector: (row) => statusMap[row.statuses[row.statuses.length - 1].value],
       sortable: true,
+      sortField: 'status',
       width: '200px',
       allowOverflow: true,
       wrap: true
@@ -121,18 +104,21 @@ export default function ShipmentTrackingStatusUpdate() {
       name: 'JOBCARD STATUS',
       selector: (row) => row.jobcardStatus,
       sortable: true,
+      sortField: 'jobcardStatus',
       width: '150px'
     },
     {
       name: 'POD STATUS',
       selector: (row) => row.pod === undefined ? 'NO' : 'YES',
       sortable: true,
+      sortField: 'pod',
       center: true
     },
     {
       name: 'LAST UPDATED ',
       selector: (row) => formatDateUTC(row.updatedAt),
       sortable: true,
+      sortField: 'updatedAt',
     },
     {
       name: 'ACTIONS',
@@ -449,9 +435,7 @@ export default function ShipmentTrackingStatusUpdate() {
       <div style={{ marginTop: "20px" }}>
         <DataTable
           columns={columns}
-          data={data}
-          pagination
-          progressPending={isLoading}
+          {...tableProps}
         />
       </div>
 
